@@ -1,0 +1,51 @@
+name: opencode-ollama-poc
+
+services:
+  connectivity:
+    image: curlimages/curl:8.16.0@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6
+    profiles: ["diagnostic"]
+    command:
+      - --fail
+      - --silent
+      - --show-error
+      - http://host.docker.internal:11434/api/tags
+    user: "65532:65532"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    pids_limit: 32
+
+  opencode:
+    build:
+      context: .
+      args:
+        OPENCODE_IMAGE: ghcr.io/anomalyco/opencode:1.18.18@sha256:f3e00f8e25500150373c817e24b13f2f08e2ccd4cafd53dc3ad4827d47863b6f
+    working_dir: /workspace
+    stdin_open: true
+    tty: true
+    user: "65532:65532"
+    environment:
+      OPENCODE_CONFIG: /etc/opencode.json
+      OPENCODE_DISABLE_PROJECT_CONFIG: "true"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      # OpenTUI extracts a native render library to /tmp and loads it with
+      # dlopen(), so this tmpfs must permit executable mappings.
+      - /tmp:rw,exec,nosuid,nodev,size=512m
+    pids_limit: 256
+    mem_limit: 2g
+    cpus: 4
+    volumes:
+      - type: bind
+        source: ./workspace
+        target: /workspace
+      - type: bind
+        source: ./opencode-config/opencode.json
+        target: /etc/opencode.json
+        read_only: true
