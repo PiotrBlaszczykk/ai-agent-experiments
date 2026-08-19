@@ -1,0 +1,48 @@
+{
+  "run_id": "run-001",
+  "model": "ollama/qwen3.5:9b",
+  "prompt_path": null,
+  "started_at_utc": "2026-08-18T20:48:28.0050000+00:00",
+  "finished_at_utc": "2026-08-18T20:58:10.7900000+00:00",
+  "runtime_seconds": 582.76,
+  "exit_code": 0,
+  "session_ids": [
+    "ses_fe95de8bbffeVM2JBZIG55xJTF"
+  ],
+  "model_requests": 19,
+  "input_tokens": 223615,
+  "output_tokens": 2062,
+  "reasoning_tokens": 0,
+  "total_tokens": 225677,
+  "cache_read_tokens": 0,
+  "cache_write_tokens": 0,
+  "token_usage_available": true,
+  "reasoning_events": 0,
+  "reasoning_content_available": false,
+  "tool_calls": 22,
+  "tool_counts": {
+    "glob": 3,
+    "read": 7,
+    "bash": 11,
+    "edit": 1
+  },
+  "tool_status_counts": {
+    "completed": 21,
+    "error": 1
+  },
+  "failed_tool_calls": 1,
+  "read_calls": 7,
+  "edit_calls": 1,
+  "write_calls": 0,
+  "bash_calls": 11,
+  "model_text_events": 6,
+  "final_response_present": true,
+  "trace_events": 68,
+  "files_changed": [
+    {
+      "status": "modified",
+      "path": "backend/app.py"
+    }
+  ],
+  "runner_stderr": ""
+}

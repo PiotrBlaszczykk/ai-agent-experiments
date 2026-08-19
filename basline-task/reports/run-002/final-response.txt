@@ -1,0 +1,23 @@
+## Summary
+
+**Bug Cause:** In `/workspace/backend/app.py` line 83, the `update_todo` endpoint was ignoring the `completed` field from the request payload:
+
+```python
+# Bug - always kept the old completed value
+completed = existing["completed"]
+```
+
+This meant that when marking a todo as completed from the React frontend, the backend would update the title but never change the `completed` state in the database.
+
+**Fix Applied:** Changed line 83 to read the `completed` value from the payload:
+
+```python
+completed = bool(payload.get("completed", existing["completed"]))
+```
+
+This allows the API to properly respect the `completed` field sent by the frontend, defaulting to the existing value if not provided (for partial updates like title changes).
+
+**Verification:**
+- âś… All 4 backend tests pass
+- âś… Both frontend tests pass  
+- âś… Manual test confirms marking a todo as completed now works correctly

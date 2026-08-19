@@ -113,10 +113,10 @@ obrazu ani żadnego kontenera.
 
 ### Kontekst modelu
 
-Metadane modelu zgłaszają maksymalną długość 262144. W zweryfikowanym runie
-`ollama ps` pokazało faktyczny kontekst 32768, a config OpenCode opisuje runtime
-jako 32768/1024. Przy domyślnym kontekście 4096 model nie wywołał nawet
-pierwszego narzędzia; po zwiększeniu do 32768 pełna pętla przeszła poprawnie.
+Metadane modelu zgłaszają maksymalną długość 262144. Bieżący config OpenCode
+ustawia runtime na 65536/8192. Przy domyślnym kontekście 4096 model nie wywołał
+nawet pierwszego narzędzia; po zwiększeniu kontekstu pełna pętla przeszła
+poprawnie.
 
 ## Uwagi diagnostyczne
 
@@ -133,8 +133,8 @@ narzędzi, ale nie gwarantuje to, że model faktycznie wybierze narzędzie.
 
 ## Wynik smoke testu tool-callingu (2026-08-16)
 
-**TOOL CALLING WORKS** w pętli OpenCode 1.18.18 -> Ollama -> `qwen3.5:9b`
-przy faktycznym kontekście 32768.
+**TOOL CALLING WORKS** w pętli OpenCode 1.18.18 -> Ollama -> `qwen3.5:9b`.
+Bieżąca konfiguracja docelowa używa kontekstu 65536.
 
 OpenCode zarejestrował pięć kolejnych zdarzeń `tool_use` ze stanem `completed`:
 
@@ -165,7 +165,7 @@ zwraca `/api/tags`.
 - OpenCode: `1.18.18`, obraz `sha256:f3e00f8e...`;
 - curl: `8.16.0`, obraz `sha256:463eaf60...`;
 - Ollama model: `qwen3.5:9b`, digest `6488c96fa5fa...`, Q4_K_M;
-- wynik `ollama ps`: kontekst 32768;
+- bieżący config OpenCode: kontekst 65536;
 
 Aktualna konfiguracja providera wynika z oficjalnych dokumentacji:
 

@@ -1,0 +1,47 @@
+{
+    "run_id":  "run-002",
+    "model":  "ollama/qwen3.5:9b",
+    "prompt_path":  "experiment/task.txt",
+    "started_at_utc":  "2026-08-19T18:42:49.5280000+00:00",
+    "finished_at_utc":  "2026-08-19T18:51:15.7980000+00:00",
+    "runtime_seconds":  506.197,
+    "exit_code":  0,
+    "session_ids":  [
+                        "ses_fe4aaacf1ffe78FQ7d3lpA0P2s"
+                    ],
+    "model_requests":  18,
+    "input_tokens":  210360,
+    "output_tokens":  2431,
+    "reasoning_tokens":  0,
+    "total_tokens":  212791,
+    "cache_read_tokens":  0,
+    "cache_write_tokens":  0,
+    "token_usage_available":  true,
+    "reasoning_events":  0,
+    "reasoning_content_available":  false,
+    "tool_calls":  23,
+    "tool_counts":  {
+                        "glob":  3,
+                        "read":  5,
+                        "bash":  14,
+                        "edit":  1
+                    },
+    "tool_status_counts":  {
+                               "completed":  23
+                           },
+    "failed_tool_calls":  0,
+    "read_calls":  5,
+    "edit_calls":  1,
+    "write_calls":  0,
+    "bash_calls":  14,
+    "model_text_events":  6,
+    "final_response_present":  true,
+    "trace_events":  67,
+    "files_changed":  [
+                          {
+                              "status":  "modified",
+                              "path":  "backend/app.py"
+                          }
+                      ],
+    "runner_stderr":  "Container opencode-baseline-task-opencode-run-c45158844cf7 Creating \n Container opencode-baseline-task-opencode-run-c45158844cf7 Created"
+}
