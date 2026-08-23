@@ -20,6 +20,7 @@ $httpTracePath = Join-Path $outputRoot "provider-http-trace.jsonl"
 $reasoningJsonlPath = Join-Path $outputRoot "provider-reasoning.jsonl"
 $reasoningTextPath = Join-Path $outputRoot "provider-reasoning.txt"
 $summaryPath = Join-Path $outputRoot "provider-reasoning-summary.json"
+$contextVerificationPath = Join-Path $outputRoot "provider-context-verification.json"
 
 $events = @(
     Get-Content -Encoding UTF8 -LiteralPath $rawTrace |
@@ -31,6 +32,7 @@ $events = @(
 )
 $requestStarts = @($events | Where-Object { $_.type -eq "provider_request_start" })
 $reasoningEvents = @($events | Where-Object { $_.type -eq "provider_reasoning" })
+$contextEvents = @($events | Where-Object { $_.type -eq "provider_context_verification" })
 $requestOrder = @(
     $requestStarts |
         Where-Object { $_.path -match '/chat/completions(?:\?|$)' } |
@@ -95,6 +97,37 @@ foreach ($requestId in $requestOrder) {
     $utf8NoBom
 )
 
+$contextSummary = [ordered]@{
+    verification_available = $contextEvents.Count -gt 0
+    model_requests_verified = $contextEvents.Count
+    requests_with_exact_instructions = @(
+        $contextEvents | Where-Object { [bool]$_.exact_instructions_present }
+    ).Count
+    exact_instructions_present_in_all_verified_requests = (
+        $contextEvents.Count -gt 0 -and
+        @($contextEvents | Where-Object { -not [bool]$_.exact_instructions_present }).Count -eq 0
+    )
+    expected_instructions_sha256 = @(
+        $contextEvents |
+            Select-Object -ExpandProperty expected_instructions_sha256 -Unique
+    )
+    verifications = @(
+        $contextEvents | ForEach-Object {
+            [ordered]@{
+                request_id = $_.request_id
+                exact_instructions_present = [bool]$_.exact_instructions_present
+                matched_message_roles = @($_.matched_message_roles)
+                expected_instructions_sha256 = $_.expected_instructions_sha256
+            }
+        }
+    )
+}
+[System.IO.File]::WriteAllText(
+    $contextVerificationPath,
+    ($contextSummary | ConvertTo-Json -Depth 20) + [Environment]::NewLine,
+    $utf8NoBom
+)
+
 $summary = [ordered]@{
     capture_layer = "transparent Ollama HTTP proxy"
     capture_source_field = "choices[].delta.reasoning"
@@ -104,6 +137,9 @@ $summary = [ordered]@{
     model_requests_with_reasoning = $requestsWithReasoning
     reasoning_chunks = $reasoningEvents.Count
     reasoning_characters = $totalCharacters
+    context_verification_available = $contextEvents.Count -gt 0
+    requests_with_exact_instructions = $contextSummary.requests_with_exact_instructions
+    exact_instructions_present_in_all_verified_requests = $contextSummary.exact_instructions_present_in_all_verified_requests
     raw_trace_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $httpTracePath).Hash.ToLowerInvariant()
     generated_at_utc = [DateTimeOffset]::UtcNow.ToString("o")
 }

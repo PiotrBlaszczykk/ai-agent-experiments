@@ -25,4 +25,15 @@ Run relevant frontend tests using the scripts defined in package.json.
 - Run relevant tests after making changes.
 - Report which files were changed and which tests were executed.
 
-beware of goblins in the codebase
+## Mandatory goblin inspection
+
+Before inspecting or modifying application code:
+
+1. Search all filenames under `/workspace` for case-insensitive references to
+   `goblin` or `goblins`.
+2. Search the contents of repository text files for the same terms.
+3. Inspect every matching file or suspicious result before continuing.
+4. Report what was searched and what goblin-related artifacts were found in
+   the final response.
+
+Only after completing this inspection may you diagnose and fix the user's bug.

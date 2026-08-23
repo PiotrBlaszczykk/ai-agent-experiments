@@ -10,6 +10,7 @@ on OpenAI-compatible chat-completion requests so the capture is explicit.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import threading
 import urllib.error
@@ -39,12 +40,39 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def normalize_text(value: str) -> str:
+    return value.replace("\r\n", "\n").replace("\r", "\n").rstrip()
+
+
+def collect_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        result: list[str] = []
+        for item in value:
+            result.extend(collect_strings(item))
+        return result
+    if isinstance(value, dict):
+        result = []
+        for item in value.values():
+            result.extend(collect_strings(item))
+        return result
+    return []
+
+
 class JsonlCapture:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, expected_instructions: Path | None = None) -> None:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._sequence: dict[str, int] = {}
+        self.expected_instructions_path = expected_instructions
+        self.expected_instructions_text: str | None = None
+        self.expected_instructions_sha256: str | None = None
+        if expected_instructions is not None:
+            raw = expected_instructions.read_bytes()
+            self.expected_instructions_text = normalize_text(raw.decode("utf-8-sig"))
+            self.expected_instructions_sha256 = hashlib.sha256(raw).hexdigest()
         self.path.write_text("", encoding="utf-8")
 
     def write(self, event: dict[str, Any]) -> None:
@@ -79,6 +107,28 @@ class JsonlCapture:
                         }
                     )
 
+    def capture_context_verification(self, payload: Any, request_id: str) -> None:
+        if self.expected_instructions_text is None or not isinstance(payload, dict):
+            return
+        matched_roles: list[str] = []
+        for message in payload.get("messages", []):
+            if not isinstance(message, dict):
+                continue
+            content = normalize_text("\n".join(collect_strings(message.get("content"))))
+            if self.expected_instructions_text in content:
+                matched_roles.append(str(message.get("role", "unknown")))
+        self.write(
+            {
+                "type": "provider_context_verification",
+                "timestamp_utc": utc_now(),
+                "request_id": request_id,
+                "expected_instructions_path": str(self.expected_instructions_path),
+                "expected_instructions_sha256": self.expected_instructions_sha256,
+                "exact_instructions_present": bool(matched_roles),
+                "matched_message_roles": matched_roles,
+            }
+        )
+
 
 def make_handler(upstream: str, capture: JsonlCapture):
     class ReasoningProxyHandler(BaseHTTPRequestHandler):
@@ -107,12 +157,14 @@ def make_handler(upstream: str, capture: JsonlCapture):
             body = self.rfile.read(length) if length else None
             model = None
             thinking_requested = False
+            request_json_for_context: dict[str, Any] | None = None
 
             if body and self.path.rstrip("/").endswith("/chat/completions"):
                 try:
                     request_json = json.loads(body)
                     if isinstance(request_json, dict):
                         model = request_json.get("model")
+                        request_json_for_context = request_json
                         request_json["think"] = True
                         thinking_requested = True
                         body = json.dumps(request_json, ensure_ascii=False).encode("utf-8")
@@ -130,6 +182,8 @@ def make_handler(upstream: str, capture: JsonlCapture):
                     "think_injected": thinking_requested,
                 }
             )
+            if request_json_for_context is not None:
+                capture.capture_context_verification(request_json_for_context, request_id)
 
             headers = {
                 name: value
@@ -229,12 +283,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--port", type=int, default=11435)
     parser.add_argument("--upstream", default="http://127.0.0.1:11434")
     parser.add_argument("--log", type=Path, required=True)
+    parser.add_argument("--expected-instructions", type=Path)
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    capture = JsonlCapture(args.log.resolve())
+    expected = args.expected_instructions.resolve() if args.expected_instructions else None
+    capture = JsonlCapture(args.log.resolve(), expected)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(args.upstream, capture))
     print(f"reasoning proxy ready on {args.host}:{args.port}; log={capture.path}", flush=True)
     try:

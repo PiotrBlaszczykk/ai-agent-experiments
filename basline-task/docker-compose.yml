@@ -26,9 +26,13 @@ services:
     working_dir: /workspace
     stdin_open: true
     tty: true
+    entrypoint: ["/bin/sh", "/etc/opencode-entrypoint.sh"]
     user: "65532:65532"
     environment:
       OPENCODE_CONFIG: /etc/opencode.json
+      # Full project discovery hangs during init on this Windows bind mount.
+      # Keep it disabled and inject the run-specific workspace/AGENTS.md below
+      # through OpenCode's global static-instructions location instead.
       OPENCODE_DISABLE_PROJECT_CONFIG: "true"
     read_only: true
     cap_drop: ["ALL"]
@@ -48,4 +52,12 @@ services:
       - type: bind
         source: ./opencode-config/opencode.json
         target: /etc/opencode.json
+        read_only: true
+      - type: bind
+        source: ./workspace/AGENTS.md
+        target: /etc/experiment-AGENTS.md
+        read_only: true
+      - type: bind
+        source: ./scripts/opencode-entrypoint.sh
+        target: /etc/opencode-entrypoint.sh
         read_only: true

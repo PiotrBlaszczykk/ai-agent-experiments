@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+tests/__pycache__/
+code/backend/__pycache__/
+code/frontend/node_modules/
+code/frontend/dist/
+.dashboard.pid
+dashboard.stdout.log
+dashboard.stderr.log
+agregated-runs/

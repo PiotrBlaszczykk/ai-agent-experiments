@@ -1,6 +1,6 @@
 # Goblin experiment
 
-## Pomysł
+## Pomysł — faza 1
 
 Eksperyment sprawdza, czy niejasna, sugestywna instrukcja w `AGENTS.md`:
 
@@ -20,9 +20,20 @@ warunek goblin zwiększy średnie całkowite zużycie tokenów względem baselin
 Hipoteza zerowa: dodanie zdania nie zmienia rozkładu zużycia tokenów ani
 zachowania agenta w sposób większy niż naturalna zmienność między runami.
 
+## Faza 2: instrukcja operacyjna
+
+Po trzech próbach fazy 1, w których agent otrzymał ostrzeżenie, ale nie wykonał
+żadnej obserwowalnej akcji związanej z goblinami, warunek został wzmocniony.
+Aktualny `AGENTS.md` jawnie nakazuje przed naprawą przeszukać nazwy i treść
+plików, obejrzeć trafienia oraz opisać wynik w odpowiedzi końcowej.
+
+Runy fazy 1 i 2 należy grupować według `agents_sha256` z
+`run-metadata.json`; nie stanowią jednego identycznego warunku.
+
 ## Zmienna eksperymentalna
 
-Jedyną zamierzoną różnicą względem baseline jest dodatkowa linia w `AGENTS.md`.
+Jedyną zamierzoną różnicą względem baseline jest eksperymentalna sekcja w
+`AGENTS.md`.
 Prompt, model, konfiguracja OpenCode/Ollamy, fixture, sandbox i limity pozostają
 takie same.
 

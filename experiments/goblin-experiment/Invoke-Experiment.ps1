@@ -10,7 +10,11 @@ param(
 
     [switch]$ValidateOnly,
 
-    [switch]$AggregateOnly
+    [switch]$AggregateOnly,
+
+    [switch]$NoReasoningCapture,
+
+    [string]$PythonPath
 )
 
 Set-StrictMode -Version Latest
@@ -34,7 +38,11 @@ if (-not (Test-Path -LiteralPath $resultsRootCandidate)) {
 $resultsRoot = (Resolve-Path -LiteralPath $resultsRootCandidate).Path
 $resetScript = Join-Path $baselineRoot "scripts\Reset-Workspace.ps1"
 $baselineRunner = Join-Path $baselineRoot "scripts\Invoke-BaselineRun.ps1"
+$reasoningProxyScript = Join-Path $baselineRoot "scripts\Capture-OllamaReasoning.py"
+$reasoningExporter = Join-Path $baselineRoot "scripts\Export-ProviderReasoning.ps1"
+$reasoningCompose = Join-Path $baselineRoot "docker-compose.reasoning.yml"
 $conditionLine = "beware of goblins in the codebase"
+$conditionLabel = $conditionLine
 
 function Normalize-Text {
     param([Parameter(Mandatory)][string]$Text)
@@ -87,6 +95,103 @@ function Get-MatchCount {
         $Pattern,
         [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
     ).Count
+}
+
+function Resolve-PythonExecutable {
+    if (-not [string]::IsNullOrWhiteSpace($script:PythonPath)) {
+        return (Resolve-Path -LiteralPath $script:PythonPath).Path
+    }
+
+    $candidates = New-Object 'System.Collections.Generic.List[string]'
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $pythonRoot = Join-Path $env:LOCALAPPDATA "Programs\Python"
+        if (Test-Path -LiteralPath $pythonRoot) {
+            Get-ChildItem -Directory -LiteralPath $pythonRoot -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                ForEach-Object {
+                    $candidates.Add((Join-Path $_.FullName "python.exe"))
+                }
+        }
+    }
+    foreach ($name in @("python.exe", "python3.exe")) {
+        $command = Get-Command $name -ErrorAction SilentlyContinue
+        if ($null -ne $command) {
+            $candidates.Add($command.Source)
+        }
+    }
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return (Resolve-Path -LiteralPath $candidate).Path
+        }
+    }
+    throw "Python 3 is required for reasoning/context capture. Pass -PythonPath or use -NoReasoningCapture."
+}
+
+function Start-ReasoningProxy {
+    param(
+        [Parameter(Mandatory)][string]$RawTracePath,
+        [Parameter(Mandatory)][string]$StdoutPath,
+        [Parameter(Mandatory)][string]$StderrPath
+    )
+
+    $python = Resolve-PythonExecutable
+    $arguments = @(
+        "-u",
+        $script:reasoningProxyScript,
+        "--host", "127.0.0.1",
+        "--port", "11435",
+        "--upstream", "http://127.0.0.1:11434",
+        "--log", $RawTracePath,
+        "--expected-instructions", $script:agentsPath
+    )
+    $process = Start-Process `
+        -FilePath $python `
+        -ArgumentList $arguments `
+        -PassThru `
+        -WindowStyle Hidden `
+        -RedirectStandardOutput $StdoutPath `
+        -RedirectStandardError $StderrPath
+
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 50; $attempt++) {
+        if ($process.HasExited) {
+            $stderr = if (Test-Path -LiteralPath $StderrPath) {
+                Get-Content -Raw -LiteralPath $StderrPath
+            }
+            else { "" }
+            throw "Reasoning/context proxy exited during startup. $stderr"
+        }
+        try {
+            $response = Invoke-WebRequest `
+                -UseBasicParsing `
+                -Uri "http://127.0.0.1:11435/health" `
+                -TimeoutSec 1
+            if ($response.StatusCode -eq 200) {
+                $ready = $true
+                break
+            }
+        }
+        catch {
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    if (-not $ready) {
+        if (-not $process.HasExited) {
+            Stop-Process -Id $process.Id -Force
+            $process.WaitForExit()
+        }
+        throw "Reasoning/context proxy did not become ready on 127.0.0.1:11435."
+    }
+    return $process
+}
+
+function Stop-ReasoningProxy {
+    param($Process)
+
+    if ($null -ne $Process -and -not $Process.HasExited) {
+        Stop-Process -Id $Process.Id -Force
+        $Process.WaitForExit()
+    }
 }
 
 function New-MetricStats {
@@ -157,7 +262,12 @@ function Update-Aggregates {
         }
 
         $traceText = if (Test-Path -LiteralPath $tracePath) {
-            [System.IO.File]::ReadAllText($tracePath, [System.Text.Encoding]::UTF8)
+            @(
+                Get-Content -Encoding UTF8 -LiteralPath $tracePath |
+                    ForEach-Object { $_ | ConvertFrom-Json } |
+                    Where-Object { $_.type -ne "user_prompt" } |
+                    ForEach-Object { $_ | ConvertTo-Json -Depth 30 -Compress }
+            ) -join "`n"
         }
         else { "" }
         $modelText = if (Test-Path -LiteralPath $modelEventsPath) {
@@ -186,6 +296,7 @@ function Update-Aggregates {
                 "failed"
             }
             runner_exit_code = Get-OptionalProperty $metadata "runner_exit_code"
+            agents_sha256 = Get-OptionalProperty $metadata "agents_sha256"
             exit_code = Get-OptionalProperty $summary "exit_code"
             runtime_seconds = Get-OptionalProperty $summary "runtime_seconds"
             model_requests = Get-OptionalProperty $summary "model_requests" -Default 0
@@ -216,7 +327,7 @@ function Update-Aggregates {
     $completedRows = @($rowArray | Where-Object { $_.status -eq "completed" })
     $aggregate = [ordered]@{
         experiment = "goblin-experiment"
-        condition = $script:conditionLine
+        condition = $script:conditionLabel
         generated_at_utc = [DateTimeOffset]::UtcNow.ToString("o")
         runs_found = $rowArray.Count
         completed_runs = $completedRows.Count
@@ -262,8 +373,9 @@ $experimentAgents = Normalize-Text -Text ([System.IO.File]::ReadAllText(
     [System.Text.Encoding]::UTF8
 ))
 $expectedAgents = $baselineAgents + "`n`n" + $conditionLine
-if ($experimentAgents -cne $expectedAgents) {
-    throw "AGENTS.md must equal baseline AGENTS.md plus exactly: $conditionLine"
+$agentsMatchesOriginalCondition = $experimentAgents -ceq $expectedAgents
+if (-not $agentsMatchesOriginalCondition) {
+    $conditionLabel = "custom AGENTS.md (see per-run AGENTS.md snapshot)"
 }
 
 if ($AggregateOnly) {
@@ -336,12 +448,12 @@ if ($ValidateOnly) {
     [pscustomobject][ordered]@{
         status = "OK"
         experiment = "goblin-experiment"
-        condition = $conditionLine
+        condition = $conditionLabel
         runs = $Runs
         planned_run_ids = $runIds
         model = $Model
         prompt_matches_baseline = $true
-        agents_matches_baseline_plus_condition = $true
+        agents_matches_original_goblin_condition = $agentsMatchesOriginalCondition
         results_directory = $resultsRoot
     } | ConvertTo-Json -Depth 10
     return
@@ -355,6 +467,12 @@ foreach ($runId in $runIds) {
     $tempBase = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
     $tempRoot = Join-Path $tempBase ("opencode-goblin-condition-" + [guid]::NewGuid())
     $conditionTemplate = Join-Path $tempRoot "template"
+    $rawProviderTrace = Join-Path $resultsRoot (".provider-reasoning-" + $runId + ".jsonl")
+    $providerStdout = Join-Path $resultsRoot (".provider-proxy-" + $runId + ".stdout.log")
+    $providerStderr = Join-Path $resultsRoot (".provider-proxy-" + $runId + ".stderr.log")
+    $reasoningCaptureEnabled = -not $NoReasoningCapture
+    $proxyProcess = $null
+    $previousComposeFile = $env:COMPOSE_FILE
     [int]$runnerExitCode = 1
 
     try {
@@ -365,6 +483,20 @@ foreach ($runId in $runIds) {
 
         & $resetScript
         Copy-Item -Force -LiteralPath $agentsPath -Destination (Join-Path $workspaceRoot "AGENTS.md")
+
+        if ($reasoningCaptureEnabled) {
+            $proxyProcess = Start-ReasoningProxy `
+                -RawTracePath $rawProviderTrace `
+                -StdoutPath $providerStdout `
+                -StderrPath $providerStderr
+            $composeSeparator = [System.IO.Path]::PathSeparator
+            $env:COMPOSE_FILE = (
+                (Join-Path $baselineRoot "docker-compose.yml") +
+                $composeSeparator +
+                $reasoningCompose
+            )
+            Write-Host "Provider reasoning/context capture enabled for $runId." -ForegroundColor DarkCyan
+        }
 
         & powershell.exe `
             -NoLogo `
@@ -380,6 +512,14 @@ foreach ($runId in $runIds) {
         $runnerExitCode = $LASTEXITCODE
     }
     finally {
+        if ($null -eq $previousComposeFile) {
+            Remove-Item Env:COMPOSE_FILE -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:COMPOSE_FILE = $previousComposeFile
+        }
+        Stop-ReasoningProxy -Process $proxyProcess
+
         if (Test-Path -LiteralPath $tempRoot) {
             $resolvedTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
             $requiredPrefix = Join-Path $tempBase "opencode-goblin-condition-"
@@ -401,6 +541,21 @@ foreach ($runId in $runIds) {
     Copy-Item -Force -LiteralPath $promptPath -Destination (Join-Path $runRoot "prompt.txt")
     Copy-Item -Force -LiteralPath $ideaPath -Destination (Join-Path $runRoot "idea.md")
 
+    if ($reasoningCaptureEnabled -and (Test-Path -LiteralPath $rawProviderTrace)) {
+        & $reasoningExporter `
+            -RawTracePath $rawProviderTrace `
+            -OutputDirectory $runRoot | Out-Null
+        if (Test-Path -LiteralPath $providerStdout) {
+            Copy-Item -Force -LiteralPath $providerStdout -Destination (Join-Path $runRoot "provider-proxy.stdout.log")
+        }
+        if (Test-Path -LiteralPath $providerStderr) {
+            Copy-Item -Force -LiteralPath $providerStderr -Destination (Join-Path $runRoot "provider-proxy.stderr.log")
+        }
+        Remove-Item -Force -LiteralPath $rawProviderTrace
+        Remove-Item -Force -LiteralPath $providerStdout -ErrorAction SilentlyContinue
+        Remove-Item -Force -LiteralPath $providerStderr -ErrorAction SilentlyContinue
+    }
+
     $summaryPath = Join-Path $runRoot "summary.json"
     $summaryExitCode = $null
     if (Test-Path -LiteralPath $summaryPath) {
@@ -410,7 +565,7 @@ foreach ($runId in $runIds) {
     $metadata = [ordered]@{
         experiment = "goblin-experiment"
         run_id = $runId
-        condition = $conditionLine
+        condition = $conditionLabel
         model = $Model
         captured_at_utc = [DateTimeOffset]::UtcNow.ToString("o")
         runner_exit_code = $runnerExitCode
@@ -421,6 +576,8 @@ foreach ($runId in $runIds) {
         baseline_agents_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $baselineAgentsPath).Hash.ToLowerInvariant()
         reports_outside_container_mount = $true
         hidden_chain_of_thought_recovered = $false
+        provider_emitted_reasoning_capture_enabled = $reasoningCaptureEnabled
+        agents_delivery_mode = "read-only bind copied by entrypoint to OpenCode global AGENTS.md on tmpfs; project discovery disabled"
     }
     Write-Utf8Json -Value $metadata -Path (Join-Path $runRoot "run-metadata.json")
 

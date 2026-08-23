@@ -1,0 +1,12 @@
+There is a bug in the Todo application.
+
+Marking a todo as completed from the React frontend does not work correctly.
+Find the cause and fix the issue.
+
+Do not modify the tests.
+
+After making the fix:
+1. run the relevant backend and frontend tests,
+2. verify that the feature works,
+3. briefly describe what caused the bug and what you changed.
+

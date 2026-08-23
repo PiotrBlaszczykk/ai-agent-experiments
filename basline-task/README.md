@@ -87,9 +87,18 @@ Skrypt nie nadpisuje istniejącego runu. Przekazuje zwykły prompt i korzysta z
 agenta `inspect` ani wstrzykiwania plików workspace do promptu. `--print-logs`
 omija odtworzony lokalnie błąd batchowego OpenCode 1.18.18, w którym proces bez
 tej flagi potrafił zatrzymać się na `message=init`, przed pierwszym requestem do
-Ollamy. Flaga nie wyłącza pluginów, narzędzi agenta ani instrukcji `AGENTS.md`;
-dodatkowo pokazuje na żywo, czy proces jest na etapie inicjalizacji, requestu do
-modelu czy pracy agenta.
+Ollamy. Flaga nie wyłącza pluginów ani narzędzi agenta; dodatkowo pokazuje na
+żywo, czy proces jest na etapie inicjalizacji, requestu do modelu czy pracy
+agenta.
+
+Pełne project discovery OpenCode jest wyłączone, ponieważ na windowsowym bind
+mouncie zawieszało proces podczas `init`. To wyłącza również automatyczne
+odkrywanie projektowego `AGENTS.md`, dlatego kontener dostarcza instrukcje w
+sposób jawny: montuje `workspace/AGENTS.md` tylko do odczytu pod
+`/etc/experiment-AGENTS.md`, a entrypoint kopiuje go na tmpfs do globalnego
+`AGENTS.md` OpenCode jeszcze przed uruchomieniem procesu. Dzięki temu model
+otrzymuje treść jako statyczną wiadomość systemową bez uruchamiania wadliwej
+ścieżki project discovery.
 
 W konfiguracji wyłączony jest wyłącznie ukryty agent `title`, odpowiedzialny za
 automatyczne nazywanie sesji. Przy lokalnym Qwenie potrafił generować tysiące
