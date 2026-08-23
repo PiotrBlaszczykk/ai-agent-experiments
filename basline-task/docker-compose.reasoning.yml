@@ -1,0 +1,7 @@
+services:
+  opencode:
+    volumes:
+      - type: bind
+        source: ./opencode-config/opencode.reasoning.json
+        target: /etc/opencode.json
+        read_only: true
