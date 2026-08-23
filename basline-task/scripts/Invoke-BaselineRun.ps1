@@ -7,6 +7,10 @@ param(
 
     [string]$Model = "ollama/qwen3.5:9b",
 
+    [string]$ReportsDirectory,
+
+    [string]$TemplateDirectory,
+
     [switch]$SkipReset,
 
     [switch]$ValidateOnly,
@@ -26,7 +30,30 @@ $ErrorActionPreference = "Stop"
 
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
-$reportsRoot = Join-Path $projectRoot "reports"
+$workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $projectRoot "workspace")).Path
+$candidateReportsRoot = if ([string]::IsNullOrWhiteSpace($ReportsDirectory)) {
+    Join-Path $projectRoot "reports"
+}
+elseif ([System.IO.Path]::IsPathRooted($ReportsDirectory)) {
+    $ReportsDirectory
+}
+else {
+    Join-Path $projectRoot $ReportsDirectory
+}
+if (-not (Test-Path -LiteralPath $candidateReportsRoot)) {
+    New-Item -ItemType Directory -Path $candidateReportsRoot | Out-Null
+}
+$reportsRoot = (Resolve-Path -LiteralPath $candidateReportsRoot).Path
+$candidateTemplateRoot = if ([string]::IsNullOrWhiteSpace($TemplateDirectory)) {
+    Join-Path $projectRoot "baseline-template"
+}
+elseif ([System.IO.Path]::IsPathRooted($TemplateDirectory)) {
+    $TemplateDirectory
+}
+else {
+    Join-Path $projectRoot $TemplateDirectory
+}
+$templateRoot = (Resolve-Path -LiteralPath $candidateTemplateRoot).Path
 
 function Write-JsonLine {
     param(
@@ -169,6 +196,8 @@ if ($ValidateOnly) {
         prompt_path = $relativePromptPath
         prompt_json_length = $promptJsonProbe.Length
         native_argument_length = (Join-NativeArguments -Arguments $probeArguments).Length
+        reports_directory = $reportsRoot
+        template_directory = $templateRoot
     } | ConvertTo-Json
     return
 }
@@ -179,7 +208,9 @@ if (-not $SkipReset) {
 
 New-Item -ItemType Directory -Path $reportRoot | Out-Null
 $tracePath = Join-Path $reportRoot "trace.jsonl"
+$opencodeLogPath = Join-Path $reportRoot "opencode.log"
 [System.IO.File]::WriteAllText($tracePath, "", $utf8NoBom)
+[System.IO.File]::WriteAllText($opencodeLogPath, "", $utf8NoBom)
 
 $startedAt = [DateTimeOffset]::UtcNow
 Write-JsonLine -Path $tracePath -Value ([ordered]@{
@@ -290,6 +321,11 @@ try {
                 $receivedOutput = $true
                 $lastActivityAt = [DateTimeOffset]::UtcNow
                 $stderrLines.Add($stderrLine)
+                [System.IO.File]::AppendAllText(
+                    $opencodeLogPath,
+                    $stderrLine + [Environment]::NewLine,
+                    $utf8NoBom
+                )
                 if (-not [string]::IsNullOrWhiteSpace($stderrLine)) {
                     Write-Host "[opencode] $stderrLine" -ForegroundColor DarkYellow
                     if ($stderrLine -match 'message=stream\s+providerID=.+\s+modelID=') {
@@ -388,7 +424,11 @@ Write-JsonLine -Path $tracePath -Value ([ordered]@{
     runner_stderr = $stderrText.Trim()
 })
 
-& (Join-Path $PSScriptRoot "Finalize-RunReport.ps1") -RunId $RunId
+& (Join-Path $PSScriptRoot "Finalize-RunReport.ps1") `
+    -RunId $RunId `
+    -ReportsDirectory $reportsRoot `
+    -TemplateDirectory $templateRoot `
+    -WorkspaceDirectory $workspaceRoot
 
 Write-Host "Run report written outside the OpenCode mount:"
 Write-Host "  $reportRoot"

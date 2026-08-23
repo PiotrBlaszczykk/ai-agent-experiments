@@ -4,6 +4,12 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')]
     [string]$RunId,
 
+    [string]$ReportsDirectory,
+
+    [string]$TemplateDirectory,
+
+    [string]$WorkspaceDirectory,
+
     [switch]$Force
 )
 
@@ -12,19 +18,50 @@ $ErrorActionPreference = "Stop"
 
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
-$workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $projectRoot "workspace")).Path
-$templateRoot = (Resolve-Path -LiteralPath (Join-Path $projectRoot "baseline-template")).Path
-$reportRoot = Join-Path (Join-Path $projectRoot "reports") $RunId
+$workspaceCandidate = if ([string]::IsNullOrWhiteSpace($WorkspaceDirectory)) {
+    Join-Path $projectRoot "workspace"
+}
+else {
+    $WorkspaceDirectory
+}
+$templateCandidate = if ([string]::IsNullOrWhiteSpace($TemplateDirectory)) {
+    Join-Path $projectRoot "baseline-template"
+}
+else {
+    $TemplateDirectory
+}
+$reportsCandidate = if ([string]::IsNullOrWhiteSpace($ReportsDirectory)) {
+    Join-Path $projectRoot "reports"
+}
+else {
+    $ReportsDirectory
+}
+$workspaceRoot = (Resolve-Path -LiteralPath $workspaceCandidate).Path
+$templateRoot = (Resolve-Path -LiteralPath $templateCandidate).Path
+$reportsRoot = (Resolve-Path -LiteralPath $reportsCandidate).Path
+$reportRoot = Join-Path $reportsRoot $RunId
 $tracePath = Join-Path $reportRoot "trace.jsonl"
 $finalResponsePath = Join-Path $reportRoot "final-response.txt"
 $summaryPath = Join-Path $reportRoot "summary.json"
 $diffPath = Join-Path $reportRoot "diff.patch"
+$reasoningTextPath = Join-Path $reportRoot "reasoning.txt"
+$reasoningJsonlPath = Join-Path $reportRoot "reasoning.jsonl"
+$toolCallsPath = Join-Path $reportRoot "tool-calls.jsonl"
+$modelEventsPath = Join-Path $reportRoot "model-events.jsonl"
 
 if (-not (Test-Path -LiteralPath $tracePath)) {
     throw "Trace does not exist: $tracePath"
 }
 
-$derivedArtifacts = @($finalResponsePath, $summaryPath, $diffPath)
+$derivedArtifacts = @(
+    $finalResponsePath,
+    $summaryPath,
+    $diffPath,
+    $reasoningTextPath,
+    $reasoningJsonlPath,
+    $toolCallsPath,
+    $modelEventsPath
+)
 $existingArtifacts = @($derivedArtifacts | Where-Object { Test-Path -LiteralPath $_ })
 if ($existingArtifacts.Count -and -not $Force) {
     throw (
@@ -48,6 +85,28 @@ function Get-OptionalProperty {
         return $null
     }
     return $property.Value
+}
+
+function Write-EventJsonLines {
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]]$Events,
+        [Parameter(Mandatory)][string]$Path
+    )
+
+    $lines = @(
+        $Events | ForEach-Object {
+            $_ | ConvertTo-Json -Depth 30 -Compress
+        }
+    )
+    $content = if ($lines.Count) {
+        ($lines -join [Environment]::NewLine) + [Environment]::NewLine
+    }
+    else {
+        ""
+    }
+    [System.IO.File]::WriteAllText($Path, $content, $script:utf8NoBom)
 }
 
 # ProcessStartInfo.ArgumentList is unavailable in Windows PowerShell 5.1.
@@ -266,6 +325,17 @@ $reasoningEvents = @(
             $partType -in @("reasoning", "thinking")
     }
 )
+$modelEvents = @(
+    $events | Where-Object {
+        (Get-OptionalProperty $_ "type") -in @(
+            "step_start",
+            "step_finish",
+            "text",
+            "reasoning",
+            "thinking"
+        )
+    }
+)
 
 if ($null -eq $promptEvent) {
     throw "Trace is missing the user_prompt event."
@@ -273,6 +343,48 @@ if ($null -eq $promptEvent) {
 if ($null -eq $finishEvent) {
     throw "Trace is missing the run_finished event."
 }
+
+Write-EventJsonLines -Events $toolEvents -Path $toolCallsPath
+Write-EventJsonLines -Events $reasoningEvents -Path $reasoningJsonlPath
+Write-EventJsonLines -Events $modelEvents -Path $modelEventsPath
+
+$reasoningChunks = New-Object 'System.Collections.Generic.List[string]'
+foreach ($event in $reasoningEvents) {
+    $part = Get-OptionalProperty $event "part"
+    $captured = $false
+    foreach ($fieldName in @("text", "reasoning", "content")) {
+        $value = Get-OptionalProperty $part $fieldName
+        if ($null -eq $value) {
+            $value = Get-OptionalProperty $event $fieldName
+        }
+        if ($null -ne $value) {
+            $captured = $true
+            if ($value -is [string]) {
+                $reasoningChunks.Add([string]$value)
+            }
+            else {
+                $reasoningChunks.Add(($value | ConvertTo-Json -Depth 30))
+            }
+        }
+    }
+    if (-not $captured) {
+        $reasoningChunks.Add(($event | ConvertTo-Json -Depth 30))
+    }
+}
+$reasoningText = if ($reasoningChunks.Count) {
+    $reasoningChunks -join ([Environment]::NewLine + [Environment]::NewLine)
+}
+else {
+    @(
+        "No reasoning/thinking content was emitted by OpenCode/Ollama for this run.",
+        "Hidden chain-of-thought is not available and was not inferred."
+    ) -join [Environment]::NewLine
+}
+[System.IO.File]::WriteAllText(
+    $reasoningTextPath,
+    $reasoningText + [Environment]::NewLine,
+    $utf8NoBom
+)
 
 $toolCounts = [ordered]@{}
 $toolStatusCounts = [ordered]@{}
@@ -323,7 +435,9 @@ else {
 )
 
 New-WorkspacePatch -OutputPath $diffPath
-$changesJson = & (Join-Path $PSScriptRoot "Compare-Workspace.ps1")
+$changesJson = & (Join-Path $PSScriptRoot "Compare-Workspace.ps1") `
+    -TemplateDirectory $templateRoot `
+    -WorkspaceDirectory $workspaceRoot
 $parsedChanges = $changesJson | ConvertFrom-Json
 $changes = @()
 if ($null -ne $parsedChanges) {

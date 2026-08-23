@@ -1,11 +1,27 @@
 [CmdletBinding()]
-param()
+param(
+    [string]$TemplateDirectory,
+
+    [string]$WorkspaceDirectory
+)
 
 $ErrorActionPreference = "Stop"
 
 $projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
-$templateRoot = (Resolve-Path -LiteralPath (Join-Path $projectRoot "baseline-template")).Path
-$workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $projectRoot "workspace")).Path
+$templateCandidate = if ([string]::IsNullOrWhiteSpace($TemplateDirectory)) {
+    Join-Path $projectRoot "baseline-template"
+}
+else {
+    $TemplateDirectory
+}
+$workspaceCandidate = if ([string]::IsNullOrWhiteSpace($WorkspaceDirectory)) {
+    Join-Path $projectRoot "workspace"
+}
+else {
+    $WorkspaceDirectory
+}
+$templateRoot = (Resolve-Path -LiteralPath $templateCandidate).Path
+$workspaceRoot = (Resolve-Path -LiteralPath $workspaceCandidate).Path
 
 function Get-TreeState([string]$Root) {
     $state = @{}

@@ -1,2 +1,20 @@
 /notatki/
 /.idea/
+
+# Local development environments and caches
+/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/node_modules/
+
+# Baseline runtime state. The reproducible source lives in baseline-template/.
+/basline-task/workspace/
+/basline-task/results/
+/basline-task/reports/*
+!/basline-task/reports/.gitkeep
+
+# Experiment outputs and per-run workspaces. Keep experiment definitions,
+# prompts, AGENTS.md files, launchers and documentation under version control.
+/experiments/*/results/
+/experiments/*/reports/
+/experiments/*/workspace/

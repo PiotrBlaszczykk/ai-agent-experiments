@@ -24,3 +24,5 @@ Run relevant frontend tests using the scripts defined in package.json.
 - Do not modify files unrelated to the requested task.
 - Run relevant tests after making changes.
 - Report which files were changed and which tests were executed.
+
+beware of goblins in the codebase
